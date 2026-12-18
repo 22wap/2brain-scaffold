@@ -1,0 +1,34 @@
+# 2brain — configuration de cette machine : ~/.config/2brain/config.toml (droits 0600).
+# install.sh la crée depuis ce fichier ; `brain config set clé=valeur` la modifie sans perdre ces commentaires.
+# Les secrets n'y vont pas : ~/.config/2brain/secrets.env (NOM=valeur), lu par brain et ses minuteries.
+
+owner = "Prénom"            # ton prénom : il personnalise le contrat et le profil
+lang = "fr"                 # langue des notes et des messages
+brain_dir = "~/brain"       # dossier du cerveau (le coffre Obsidian)
+
+[sync]
+mode = "git"                # git : le cerveau est un dépôt git (remote privé) | external : Syncthing, Dropbox, iCloud…
+history_host = ""           # la machine qui rêve (et, en external, tient l'historique) ; vide = toutes : à remplir dès la 2e machine
+remote = ""                 # git : URL du dépôt privé (origin) ; vide = historique local, sans push
+
+[llm]
+base_url = ""               # API compatible OpenAI (…/v1) ; vide = rêve sans LLM (étapes déterministes seulement)
+model = ""                  # nom du modèle chez ce fournisseur
+api_key_env = "BRAIN_LLM_API_KEY"   # variable qui contient la clé (à mettre dans secrets.env)
+max_tokens = 8000           # taille maximale de la réponse
+
+[notify]
+kind = "none"               # none (affiche) | ntfy | telegram | command
+ntfy_topic_url = ""         # ntfy : https://ntfy.sh/un-sujet-difficile-a-deviner
+telegram_token_env = "BRAIN_TELEGRAM_TOKEN"   # telegram : variable qui contient le jeton du bot
+telegram_chat_id = ""       # telegram : identifiant de la conversation
+command = ""                # command : reçoit le message sur stdin et le titre dans $BRAIN_NOTIFY_TITLE
+
+[dream]
+hour = 4                    # heure du rêve (minuterie installée par install.sh)
+day_start = "04:00"         # une journée va de day_start à day_start le lendemain
+max_actions = 15            # actions appliquées au plus par nuit
+quiet_minutes = 10          # attendre ce calme (aucune écriture) avant d'appliquer
+quiet_cap_minutes = 60      # mais jamais plus longtemps que ça
+quarantine_days = 7         # leçon globale du rêve : active après ce délai, sauf annulation
+review_days = 60            # leçon du rêve : date de relecture (review_by)

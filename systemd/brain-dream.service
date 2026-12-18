@@ -1,0 +1,8 @@
+[Unit]
+Description=2brain : rêve nocturne (daily, actions, leçons, tissage)
+
+[Service]
+Type=oneshot
+ExecStart="@PYTHON@" "@ENGINE@" dream run
+TimeoutStartSec=3h
+Nice=10

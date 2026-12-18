@@ -1,0 +1,7 @@
+[Unit]
+Description=2brain : index et commit de l'historique
+
+[Service]
+Type=oneshot
+ExecStart="@PYTHON@" "@ENGINE@" commit
+Nice=10

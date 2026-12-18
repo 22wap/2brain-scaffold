@@ -1,0 +1,9 @@
+[Unit]
+Description=2brain : rêve nocturne à @HOUR@:00
+
+[Timer]
+OnCalendar=*-*-* @HOUR@:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

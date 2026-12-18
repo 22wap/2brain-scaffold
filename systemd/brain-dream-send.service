@@ -1,0 +1,8 @@
+[Unit]
+Description=2brain : digest du rêve (actions de la nuit, quarantaine, relecture, contrôles)
+After=brain-dream.service
+
+[Service]
+Type=oneshot
+ExecStart="@PYTHON@" "@ENGINE@" dream send
+TimeoutStartSec=3h

@@ -1,0 +1,8 @@
+# Notes vivantes : on n'y fait qu'ajouter des lignes (contrat, §2), donc une fusion « union »
+# (garder les lignes des deux côtés) est sûre. `brain commit` répare ensuite les clés de
+# frontmatter en double (garde le `updated` le plus récent, sinon la dernière valeur).
+projects/*.md merge=union
+entities/*.md merge=union
+notes/*.md merge=union
+maps/*.md merge=union
+profile/*.md merge=union

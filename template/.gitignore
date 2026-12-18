@@ -1,0 +1,10 @@
+# État local d'Obsidian (propre à chaque machine)
+.obsidian/workspace*.json
+.obsidian/cache
+.trash/
+# Métadonnées des outils de synchronisation et du système
+.stfolder
+.stversions/
+*.sync-conflict-*
+.DS_Store
+*.swp
