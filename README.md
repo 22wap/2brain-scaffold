@@ -9,7 +9,7 @@ Le dossier s'ouvre comme un coffre Obsidian. Ton cerveau naît vide.
 Linux ou macOS, avec `git` et Python 3.11 ou plus récent :
 
 ```bash
-git clone https://github.com/arthurnbr/2brain-scaffold.git ~/2brain-scaffold
+git clone https://github.com/22wap/2brain-scaffold.git ~/2brain-scaffold
 cd ~/2brain-scaffold
 ./install.sh --yes --name "$USER"
 ```
