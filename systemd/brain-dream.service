@@ -1,5 +1,5 @@
 [Unit]
-Description=2brain : rêve nocturne (daily, actions, leçons, tissage)
+Description=2brain : rêve nocturne (daily, fiches, tissage)
 
 [Service]
 Type=oneshot

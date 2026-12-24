@@ -13,7 +13,10 @@ remote: ["github.com/moi/exemple"]
 # Exemple
 
 ## En bref
-(quoi, pour qui, stack, état : 5 à 10 lignes)
+(quoi, pour qui, avec qui, pourquoi ça compte)
+
+## Où on en est
+(ce qui marche, qui fait quoi, ce qui bloque, la prochaine étape : 10 lignes au plus, réécrites et non empilées)
 
 ## Décisions en vigueur
 - (une ligne par décision de decisions/, avec son lien)

@@ -1,15 +1,17 @@
-"""Morning digest: the night's numbered actions, lesson reviews, quarantined notes, new check problems."""
+"""Morning digest: the night's numbered actions grouped by card, quarantined decisions, new check problems."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 import time
 from pathlib import Path
 
+import cards
 from adapters import notify
 from config import Config
-from dream import apply, gather, lessons
+from dream import apply, gather, quarantine
 from dream.apply import KINDS
-from notes import parse_date, parse_frontmatter
+from notes import LINK_RE, parse_date, parse_frontmatter
 from vault import read
 
 SEND_WAIT_MINUTES = 120
@@ -34,13 +36,27 @@ def _undo_hint(cfg: Config, path: str) -> str:
         if day is None:
             continue
         for action in apply.load_manifest(cfg.root, day).get("actions", []):
-            if action.get("cible") == path and action.get("source") != "cycle" and not action.get("undone"):
+            if action.get("cible") == path and not action.get("undone"):
                 return f"brain dream undo {day} {action['id']}"
     return "à défaut, change son status à la main"
 
 
-def _numbered(actions: list[dict]) -> list[str]:
-    return [f"{a['id']}. {KINDS[a['type']]} — {a['titre']} → {a['cible']}" for a in actions]
+def by_card(root: Path, actions: list[dict]) -> list[str]:
+    """The night's actions grouped by card: people first, then the owner, projects, the rest."""
+    groups: dict[tuple[int, str], list[str]] = {}
+    for a in actions:
+        path = root / a["cible"]
+        text = read(path) if path.is_file() else ""
+        folder = a["cible"].split("/")[0]
+        rank = 1 if folder == "profile" else 0 if cards.is_person(text) else 2 if folder == "projects" else 3
+        title = re.search(r"^# (.+)$", text, re.M)
+        name = "Toi" if rank == 1 else title.group(1) if title and rank < 3 else "Divers"
+        what = f"{KINDS[a['type']]} — {a['titre']}"
+        if a["type"] == "fait" and rank < 3 and a.get("apercu"):
+            what = LINK_RE.sub(lambda m: (m.group(3) or "").lstrip("\\|") or m.group(1), a["apercu"])
+            what = what if len(what) <= 180 else what[:177].rstrip() + "…"
+        groups.setdefault((rank, name), []).append(f"{a['id']}. {what}")
+    return [line for (_, name), items in sorted(groups.items()) for line in ("", name, *items)]
 
 
 def build(cfg: Config, day: dt.date, today: dt.date, manifest: dict) -> str | None:
@@ -48,35 +64,28 @@ def build(cfg: Config, day: dt.date, today: dt.date, manifest: dict) -> str | No
     daily = gather.daily_path(root, day)
     summary = parse_frontmatter(read(daily)).get("description") if daily.is_file() else ""
     actions = [a for a in manifest.get("actions", []) if not a.get("undone")]
-    night = [a for a in actions if a.get("source") != "cycle"]
-    reviews = [a for a in actions if a.get("source") == "cycle"]
-    waiting = lessons.quarantined(root, "lessons") + lessons.quarantined(root, "decisions")
-    left = lessons.by_state(root, today, "review")
+    waiting = quarantine.waiting(root)
     promoted = manifest.get("promoted") or []
     problems = manifest.get("check_new") or []
-    if not (summary or actions or waiting or left or promoted or problems):
+    chat_error = manifest.get("chat_error")
+    interrupted = bool(manifest.get("host")) and not manifest.get("finished")
+    if not (summary or actions or waiting or promoted or problems or chat_error or interrupted):
         return None
     lines = [f"{gather.WEEKDAYS[day.weekday()].capitalize()} {day:%d/%m}" + (f" : {summary}" if summary else "")]
-    if night:
-        lines += ["", "Appliqué cette nuit (silence = gardé) :", *_numbered(night),
-                  f"Annuler : brain dream undo {day} <N|all>"]
-    if reviews:
-        lines += ["", "Relecture des leçons (`all` ne l'annule pas : donne le numéro) :", *_numbered(reviews)]
+    if interrupted:
+        lines += ["", "Attention : le rêve s'est arrêté avant la fin."]
+    if chat_error:
+        lines += ["", f"Attention : conversations illisibles ({chat_error})"]
+    if actions:
+        lines += [*by_card(root, actions), "", f"Silence = gardé. Annuler : brain dream undo {day} <N|all>"]
     if waiting:
-        lines += ["", "En quarantaine (deviennent actives ou acceptées après la date, sauf annulation) :"]
-        lines += [f"- {fm.get('rule') or fm.get('description') or path} (jusqu'au {fm.get('quarantine_until')}) — "
+        lines += ["", "Décisions en quarantaine (acceptées après la date, sauf annulation) :"]
+        lines += [f"- {fm.get('description') or path} (jusqu'au {fm.get('quarantine_until')}) — "
                   f"{_undo_hint(cfg, path)}" for path, fm in waiting]
     if promoted:
-        lines += ["", "Sortis de quarantaine : " + ", ".join(promoted)]
-    if left:
-        oldest = sorted(left, key=lambda x: str(x[1].get("review_by")))[:5]
-        lines += ["", f"Leçons encore à relire : {len(left)} (dont {', '.join(path for path, _ in oldest)})"]
+        lines += ["", "Décisions acceptées : " + ", ".join(promoted)]
     if problems:
         lines += ["", f"Nouveaux problèmes (brain check) : {len(problems)}", *[f"- {p}" for p in problems[:15]]]
-    woven = manifest.get("weave") or {}
-    if woven.get("blocks_updated") or woven.get("alias_fixed"):
-        lines += ["", f"Graphe : {woven.get('blocks_updated', 0)} fiche(s) retissée(s), "
-                      f"{woven.get('alias_fixed', 0)} fiche(s) aux alias corrigés."]
     return "\n".join(lines)
 
 

@@ -12,6 +12,17 @@ aliases: ["{{owner_yaml}}"]
 ## En bref
 (métier, projets en cours, machines, fuseau horaire : 5 à 10 lignes, à remplir)
 
+## En ce moment
+- (ce qui t'occupe, tes échéances)
+
+## Mes gens
+- (une ligne par personne, avec le lien vers sa fiche)
+
+## À savoir
+- (faits stables : études, famille, langues, contraintes)
+
+## Histoires
+
 ## Comment travailler avec moi
 - (ce qui compte pour toi : autonomie, niveau de détail, ce qui doit être validé avant d'agir)
 

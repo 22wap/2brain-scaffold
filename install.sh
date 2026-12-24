@@ -299,7 +299,7 @@ if in_list claude $AGENT_LIST; then
   fill "$SCAFFOLD/agents/skill/SKILL.md" '{{brain_dir}}' "$BRAIN_DISPLAY" > "$HOME/.claude/skills/2brain/SKILL.md"
 fi
 
-# The dream timers are always installed: without an LLM the night still promotes, reviews and weaves.
+# The dream timers are always installed: without an LLM the night still promotes and weaves.
 LLM_ON=0
 if [ -n "$(cfg llm.base_url)" ] && [ -n "$(cfg llm.model)" ]; then LLM_ON=1; fi
 HOUR=$(cfg dream.hour)
@@ -343,7 +343,7 @@ say "  config      : $(contract_home "$CONFIG_DIR")/config.toml (secrets : secre
 say "  commande    : $(contract_home "$BIN_DIR")/brain"
 say "  agents      : ${AGENT_LIST:-aucun}"
 say "  synchro     : $SYNC ; le rêve tourne sur : $HISTORY_HOST"
-say "  rêve        : $([ "$LLM_ON" = 1 ] && printf 'avec LLM' || printf 'sans LLM (promotions, relecture, tissage, contrôles)')"
+say "  rêve        : $([ "$LLM_ON" = 1 ] && printf 'avec LLM' || printf 'sans LLM (tissage, fins de quarantaine, contrôles)')"
 say "  minuteries  : $TIMERS"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "ajoute $BIN_DIR à ton PATH pour taper brain" ;; esac
 if [ "$(command -v python3 || true)" != "$PY" ] && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then

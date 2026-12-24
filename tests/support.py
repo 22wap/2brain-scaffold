@@ -43,25 +43,3 @@ def write(root: Path, rel: str, text: str) -> Path:
 def snapshot(root: Path) -> dict[str, str]:
     return {vault.rel(root, p): p.read_text(encoding="utf-8") for p in vault.walk(root)}
 
-
-def lesson(rule: str, scope: str = "global", status: str = "active", review_by: str = "2026-05-01",
-           last_validated: str = "2026-03-01", embedded_in: str = "[]") -> str:
-    return f"""---
-type: lesson
-description: "{rule}"
-created: 2026-03-01
-updated: 2026-03-01
-status: {status}
-scope: {scope}
-applies_when: "situation de test"
-rule: "{rule}"
-evidence: []
-last_validated: {last_validated}
-review_by: {review_by}
-quarantine_until: ""
-embedded_in: {embedded_in}
----
-# {rule}
-
-## Preuves
-"""

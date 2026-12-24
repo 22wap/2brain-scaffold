@@ -1,4 +1,4 @@
-"""Nightly dream: wait for quiet, consolidate the day with the LLM, promote and review lessons, weave, commit.
+"""Nightly dream: wait for quiet, consolidate the day with the LLM, rewrite the cards, weave, commit.
 The manifest is saved after every phase, so whatever was applied stays announced and undoable."""
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+import cards
 import check
 from adapters import llm, notify
 from config import BrainError, Config, hostname
-from dream import apply, gather, lessons, weave
+from dream import apply, gather, quarantine, weave
 from dream.apply import KINDS, one_line
 from history import History, commit_cycle
-from notes import parse_frontmatter, yq, ylinks
-from vault import read, rel
+from notes import parse_frontmatter, set_field, yq, ylinks
+from vault import read, rel, top_notes
 
 CHECK_STATE = "_meta/state/check.json"
 
@@ -83,6 +84,8 @@ def run(cfg: Config, day: dt.date | None = None, force: bool = False, dry: bool 
             _dream_day(cfg, hist, day, today, manifest, force, dry, save)
             if not dry:
                 try:
+                    if day.weekday() == 6:
+                        _consolidate(cfg, day, today, manifest, save)
                     manifest["rollups"] = manifest.get("rollups", []) + _rollups(cfg, day, today)
                 except BrainError as e:  # a failed summary must not lose the night's actions
                     log(f"synthèse non écrite : {e}")
@@ -90,13 +93,8 @@ def run(cfg: Config, day: dt.date | None = None, force: bool = False, dry: bool 
                 save()
         else:
             log("pas de LLM configuré (llm.base_url, llm.model) : étapes déterministes seulement")
-        promoted = lessons.promote_due(root, today, dry)
+        promoted = quarantine.promote_due(root, today, dry)
         manifest["promoted"] = sorted(set(manifest.get("promoted", [])) | set(promoted))
-        save()
-        retired_before = sum(1 for a in manifest.get("actions", []) if a.get("review") == "retire")
-        cycle = lessons.review_cycle(root, today, cfg.dream.review_days, apply.next_id(manifest), retired_before, dry)
-        if not dry:
-            manifest["actions"] = manifest.get("actions", []) + cycle
         save()
         stats = weave.rewire(root, dry)
         manifest["weave"] = stats
@@ -104,7 +102,7 @@ def run(cfg: Config, day: dt.date | None = None, force: bool = False, dry: bool 
         report = check.run(root)
         known = set(_check_state(root))
         manifest["check_new"] = [p for p in report.problems if p not in known]
-        log(f"{'[simulation] ' if dry else ''}promus : {len(promoted)} · relectures : {len(cycle)} · "
+        log(f"{'[simulation] ' if dry else ''}décisions acceptées : {len(promoted)} · "
             f"alias corrigés : {stats['alias_fixed']} · blocs auto:links : {stats['blocks_updated']}/"
             f"{stats['curated']} · problèmes brain check : {len(report.problems)} "
             f"({len(manifest['check_new'])} nouveaux)")
@@ -127,8 +125,12 @@ def _dream_day(cfg: Config, hist: History, day: dt.date, today: dt.date, manifes
     if gather.is_empty(material):
         log(f"{day} : rien de neuf dans la mémoire, pas de daily")
         return
-    prompt = gather.daily_prompt(cfg, day, material, gather.known(root))
-    log(f"{day} : {len(material['sessions'])} session(s), {len(material['captures'])} capture(s), "
+    manifest["chat_error"] = material["chat_error"]
+    if material["chat_error"]:
+        log(f"conversations illisibles (sources.chat_command) : {material['chat_error']}")
+    prompt = gather.daily_prompt(cfg, day, material)
+    log(f"{day} : conversations {len(material['chat'])} car., {len(material['meetings'])} réunion(s), "
+        f"{len(material['sessions'])} session(s), {len(material['captures'])} capture(s), "
         f"{len(material['decisions'])} décision(s), diff {len(material['diff'])} car. ; prompt {len(prompt)} car.")
     if dry:
         print(prompt)
@@ -139,13 +141,54 @@ def _dream_day(cfg: Config, hist: History, day: dt.date, today: dt.date, manifes
         manifest["actions"] = manifest.get("actions", []) + [action]
         save()
 
-    applier = apply.Applier(root, day, today, material["ids"], cfg.dream.quarantine_days, cfg.dream.review_days)
+    applier = apply.Applier(root, day, today, material["ids"], cfg.dream.quarantine_days)
     applied = applier.apply(reply.get("actions"), cfg.dream.max_actions, apply.next_id(manifest), record)
     daily.parent.mkdir(parents=True, exist_ok=True)
     daily.write_text(render_daily(root, day, today, reply, material, applied), encoding="utf-8")
     log(f"{rel(root, daily)} écrite : {len(applied)} action(s) appliquée(s) sur "
         f"{len(reply.get('actions') or [])} proposée(s) ; "
         f"tokens {usage['prompt_tokens']} + {usage['completion_tokens']}")
+
+
+def _consolidate(cfg: Config, day: dt.date, today: dt.date, manifest: dict, save) -> None:
+    """Sunday: put the cards touched during the week back in order, then shorten the hubs that grew."""
+    root = cfg.root
+    if any(a.get("source") == "weekly" for a in manifest.get("actions", [])):
+        return
+    files = [f for n in range(6, -1, -1) if (f := gather.daily_path(root, day - dt.timedelta(days=n))).is_file()]
+    applier = apply.Applier(root, day, today, {f.stem for f in files}, cfg.dream.quarantine_days, source="weekly")
+    done: list[dict] = []
+
+    def record(action: dict) -> None:
+        manifest["actions"] = manifest.get("actions", []) + [action]
+        done.append(action)
+        save()
+
+    if files:
+        dailies = "\n\n".join(f"## {f.stem}\n{read(f)}" for f in files)[:100_000]
+        reply, _ = llm.chat_json(cfg, gather.weekly_prompt(cfg, dailies))
+        applier.apply(reply.get("actions"), cfg.dream.max_actions, apply.next_id(manifest), record)
+    for hub in top_notes(root, "projects"):
+        if action := applier.tidy_hub(hub):
+            record({**action, "id": apply.next_id(manifest)})
+    daily = gather.daily_path(root, day)
+    if done and daily.is_file():
+        text = cards.replace_section(read(daily), ("## Actions appliquées",),
+                                     "\n".join(_action_lines(root, manifest["actions"])))
+        daily.write_text(set_field(text, "actions_applied", str(len(manifest["actions"]))), encoding="utf-8")
+    log(f"consolidation de la semaine : {len(done)} action(s)")
+
+
+def _action_lines(root: Path, actions: list[dict]) -> list[str]:
+    lines = []
+    for a in actions:
+        path = root / a["cible"]
+        until = parse_frontmatter(read(path)).get("quarantine_until") \
+            if a["type"] == "decision" and path.is_file() else ""
+        tag = f" *(quarantaine jusqu'au {until})*" if until else ""
+        tag += " *(annulé)*" if a.get("undone") else ""
+        lines.append(f"{a['id']}. {KINDS[a['type']]} — {a['titre']} → `{a['cible']}`{tag}")
+    return lines
 
 
 def _hubs(root: Path, slugs) -> list[str]:
@@ -159,20 +202,16 @@ def render_daily(root: Path, day: dt.date, today: dt.date, reply: dict, material
     decisions = [f"- [[{i}]] — {d}" for i, _, d in material["decisions"]]
     decisions += [f"- [[{Path(a['cible']).stem}]] — {a['titre']} *(rêve, proposée)*"
                   for a in applied if a["type"] == "decision"]
-    actions = []
-    for a in applied:
-        until = parse_frontmatter(read(root / a["cible"])).get("quarantine_until") \
-            if a["type"] in ("lecon", "decision") else ""
-        tag = f" *(quarantaine jusqu'au {until})*" if until else ""
-        actions.append(f"{a['id']}. {KINDS[a['type']]} — {a['titre']} → `{a['cible']}`{tag}")
+    actions = _action_lines(root, applied)
     return "\n".join([
         "---", "type: daily", f"description: {yq(one_line(reply.get('description')) or f'Journée du {day}.')}",
         f"created: {day}", f"updated: {today}", f"projects: {ylinks(_hubs(root, reply.get('projets')))}",
         f"actions_applied: {len(applied)}", "---",
         f"# {day} — {gather.WEEKDAYS[day.weekday()]}", "",
-        "Écrite par le rêve nocturne (mode opt-out) depuis raw/sessions/, inbox/ et le diff git. "
+        "Écrite par le rêve nocturne (mode opt-out) depuis les conversations, les réunions, les sessions et inbox/. "
         "Ne pas l'éditer : `brain dream undo` annule une action.", "",
-        "## La journée", text_field(reply.get("journee"), "- Rien de notable."), "",
+        "## La vie et les gens", text_field(reply.get("vie"), "- Rien de consigné."), "",
+        "## Projets", text_field(reply.get("journee"), "- Rien de notable."), "",
         "## Sessions", *(sessions or ["- Aucune."]), "",
         "## Décisions", *(decisions or ["- Aucune."]), "",
         "## Actions appliquées", *(actions or ["- Aucune."]), "",
@@ -205,6 +244,7 @@ def _rollup(cfg: Config, kind: str, name: str, first: dt.date, last: dt.date, to
         "---", f"type: {kind}", f"description: {yq(one_line(reply.get('description')) or f'Synthèse {period}.')}",
         f"created: {last}", f"updated: {today}", f"projects: {ylinks(_hubs(root, reply.get('projets')))}", "---",
         f"# {name} ({period})", "", "Dailies : " + ", ".join(f"[[{f.stem}]]" for f in files), "",
+        "## La vie et les gens", text_field(reply.get("vie"), "- Rien de consigné."), "",
         "## Ce qui a avancé", text_field(reply.get("avance"), "- Rien de notable."), "",
         "## Décisions", text_field(reply.get("decisions"), "- Aucune."), "",
         "## À changer", text_field(reply.get("a_changer"), "- Rien de notable."), "",
@@ -236,7 +276,7 @@ def undo(cfg: Config, day: dt.date, targets: list[str], dry: bool = False) -> li
     for note in kept:
         log(f"attention : {note}")
     if not ids:
-        log("rien à annuler (numéro inconnu ou déjà annulé ; `all` laisse la relecture des leçons)")
+        log("rien à annuler (numéro inconnu ou déjà annulé)")
     if dry or not ids:
         return ids
     apply.save_manifest(root, day, manifest)

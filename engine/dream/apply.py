@@ -4,24 +4,30 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+import cards
 from config import BrainError
-from dream import lessons
+from dream import quarantine
 from dream.weave import is_stable
-from notes import (append_under_section, as_list, clean_fact, extract_links, fact_line, is_slug, proof, set_field,
-                   sha, slugify, split_frontmatter, yq, ylinks)
+from notes import (append_under_section, as_list, clean_fact, extract_links, fact_line, is_slug, link_target,
+                   parse_frontmatter, proof, rewrite_links, set_field, sha, slugify, split_frontmatter, yq, ylinks)
 from vault import alias_map, all_names, curated, read, rel
 
 STATE_DIR = "_meta/state/dream"
-ACTIONS = ("lecon", "decision", "fait", "note", "lien", "classement")  # what the model may ask for
-KINDS = {"lecon": "Leçon", "decision": "Décision", "fait": "Fait", "note": "Note", "lien": "Lien",
-         "classement": "Classement", "revue": "Relecture"}
-NOTE_DIRS = ("entities", "projects", "notes", "maps")  # facts and links land here; profile/ never
-ENTITY_KINDS = {"person", "company", "service", "tool", "machine", "agent", "place"}
+ACTIONS = ("synthese", "fait", "decision", "note", "lien", "classement")  # what the model may ask for
+KINDS = {"synthese": "Synthèse", "fait": "Fait", "decision": "Décision", "note": "Note", "lien": "Lien",
+         "classement": "Classement", "archive": "Historique",
+         "lecon": "Leçon", "revue": "Relecture"}  # the last two only in manifests written before the cards
+NOTE_DIRS = ("entities", "projects", "notes", "maps")
+CARD_DIRS = ("entities", "projects", "profile")
+# Per night: technique and paperwork must not drown people and projects.
+QUOTAS = {"decision": 2, "note": 1, "lien": 3, "tech": 3}
+TECH_KINDS = ("machine", "service", "tool", "agent")
+KEEP_OBSERVATIONS = 15  # in a hub; the older ones move, verbatim, to its history file
 NOTE_KINDS = {"concept", "howto", "reference"}
-RETIRED = ("retired", "superseded")
 MAX_NAME = 100
 
 
@@ -64,15 +70,16 @@ def next_id(manifest: dict) -> int:
 # ------------------------------------------------------------------ apply ---
 
 class Applier:
-    """Writes only notes of the allowlist (never raw/ except archived captures, _meta/, journal/, profile/,
-    START.md, index.md or a stable note), never overwrites, and needs evidence ids from the day's material.
-    Lessons and decisions it writes wait in quarantine (`proposed`) before they count."""
+    """Writes only notes of the allowlist (never raw/ except archived captures, _meta/, journal/, START.md,
+    index.md or a stable note) and needs evidence ids from the day's material. Only the summary sections of a
+    card are rewritten, the rest is appended. Decisions wait in quarantine; preferences.md, which tells every
+    agent how to behave, only gets proposals."""
 
     def __init__(self, root: Path, day: dt.date, today: dt.date, valid_ids: set[str],
-                 quarantine_days: int = 7, review_days: int = 60):
+                 quarantine_days: int = 7, source: str = "daily"):
         self.root, self.day, self.today = root, day, today
         self.valid = set(valid_ids)
-        self.quarantine_days, self.review_days = quarantine_days, review_days
+        self.quarantine_days, self.source = quarantine_days, source
         self.names = all_names(root)
         self.aliases = alias_map(root, self.names)
         self.curated = set(curated(root))
@@ -81,12 +88,19 @@ class Applier:
               on_record: Callable[[dict], None] | None = None) -> list[dict]:
         """Apply up to `limit` actions; `on_record` persists each record as soon as it is applied."""
         applied: list[dict] = []
+        used: Counter = Counter()
         for action in actions if isinstance(actions, list) else []:
             if len(applied) >= limit:
                 break
-            record = self.one(action) if isinstance(action, dict) else None
+            if not isinstance(action, dict):
+                continue
+            quota = self.quota(action)
+            if used[quota] >= QUOTAS.get(quota, limit):
+                continue
+            record = self.one(action)
             if record:
-                record.update(id=start_id + len(applied), undone=False, source="daily")
+                used[quota] += 1
+                record.update(id=start_id + len(applied), undone=False, source=self.source)
                 applied.append(record)
                 if on_record:
                     on_record(record)
@@ -109,9 +123,34 @@ class Applier:
             return None
         confidence = str(action.get("confiance") or "medium")
         return {"type": kind, "titre": title, "cible": target, "preuves": evidence,
+                "apercu": one_line(action.get("contenu"))[:400],
                 "confiance": confidence if confidence in ("low", "medium", "high") else "medium", "ops": ops}
 
+    def quota(self, action: dict) -> str:
+        kind = slugify(action.get("type", ""))
+        if kind != "fait":
+            return kind
+        path = self.card(action.get("cible"))
+        what = parse_frontmatter(read(path)).get("kind") if path else action.get("kind")
+        return "tech" if what in TECH_KINDS or action.get("section") == "reperes" else kind
+
     # ---- helpers
+    def card(self, cible) -> Path | None:
+        """The existing card aimed at, even when the model picked the wrong folder or an alias."""
+        path = self.target(cible, CARD_DIRS)
+        if path is not None:
+            return path
+        slug = self.canon(Path(str(cible or "")).stem)
+        return next((p for f in CARD_DIRS if slug and (p := self.root / f / f"{slug}.md").is_file()), None)
+
+    def known_links(self, text: str) -> str:
+        """A link to a note that does not exist becomes plain text again."""
+        def repl(m: re.Match) -> str:
+            target = link_target(m.group(1))
+            return m.group(0) if target in self.names or self.canon(target) in self.names \
+                else (m.group(3) or "").lstrip("\\|") or target
+        return rewrite_links(text, repl)
+
     def canon(self, slug: str) -> str:
         s = slugify(slug)
         return self.aliases.get(s, s)
@@ -167,47 +206,52 @@ class Applier:
         return ["---", f"type: {kind}", f"description: {yq(description)}", f"created: {self.day}",
                 f"updated: {self.today}", *fields, "auto_applied: true", "---"]
 
-    def _quarantine(self) -> dict[str, str]:
-        return lessons.quarantine_fields(self.today, self.quarantine_days, self.review_days)
+    def tidy_hub(self, path: Path) -> dict | None:
+        """Move the oldest observations of a long hub, verbatim, to projects/<slug>/<slug>-historique.md."""
+        text, headings = read(path), cards.SECTIONS["observations"]
+        items = [i.rstrip() for i in re.split(r"^(?=- )", cards.section_body(text, headings), flags=re.M) if i.strip()]
+        dated = sorted((m.group(1), n) for n, i in enumerate(items)
+                       if (m := re.match(r"- (?:~~)?(\d{4}-\d{2}-\d{2})", i)))
+        if len(dated) <= KEEP_OBSERVATIONS or is_stable(text):
+            return None
+        old = {n for _, n in dated[:-KEEP_OBSERVATIONS]}
+        moved = "\n".join(items[n] for n in sorted(old))
+        kept = "\n".join(i for n, i in enumerate(items) if n not in old)
+        history, ops = cards.history_path(self.root, path), []
+        if history.is_file():
+            before = read(history)
+            self._write(history, before, append_under_section(before, headings, moved), "", ops)
+        else:
+            self._create(history, "\n".join([
+                "---", "type: history", f"description: {yq(f'Historique de {path.stem} : ce qui est sorti du hub.')}",
+                f"created: {self.today}", f"updated: {self.today}", "status: active",
+                f"project: {yq(f'[[{path.stem}]]')}", "---", f"# Historique — {path.stem}", "",
+                headings[0], moved, "",
+            ]), ops)
+        if f"[[{history.stem}]]" not in text:
+            kept += f"\n- Plus ancien : [[{history.stem}]]."
+        self._write(path, text, set_field(cards.replace_section(text, headings, kept), "updated",
+                                          self.today.isoformat()), "", ops)
+        return {"type": "archive", "titre": f"{len(old)} observations rangées dans l'historique",
+                "cible": rel(self.root, path), "preuves": [], "confiance": "high", "undone": False,
+                "source": self.source, "ops": ops}
 
     # ---- action types
-    def _lecon(self, a: dict, title: str, evidence: list[str], ops: list) -> str | None:
-        applies_when, rule = one_line(a.get("applies_when")), one_line(a.get("rule"))
-        base = slugify(Path(str(a.get("cible") or "")).stem) or slugify(title)
-        if not (applies_when and rule and base):
+    def _synthese(self, a: dict, title: str, evidence: list[str], ops: list) -> str | None:
+        """Rewrite one summary section of an existing card; the old text stays in the manifest."""
+        section = str(a.get("section") or "").strip()
+        path = self.card(a.get("cible"))
+        if path is None or section not in cards.REWRITABLE or path.stem == "preferences":
             return None
-        status = self._quarantine()
-        duplicate = lessons.find_duplicate(self.root, rule)
-        if duplicate:
-            path, fm = duplicate
-            return self._revive(path, status, evidence, ops) if fm.get("status") in RETIRED else None
-        project = self.canon(str(a.get("projet") or ""))
-        confidence = str(a.get("confiance") or "medium")
-        text = "\n".join([
-            *self._header(
-                "lesson", rule, f"status: {status['status']}",
-                f"scope: {yq(f'[[{project}]]') if self.hub(project) else 'global'}",
-                f"applies_when: {yq(applies_when)}", f"rule: {yq(rule)}", f"evidence: {ylinks(evidence)}",
-                f"confidence: {confidence if confidence in ('low', 'medium', 'high') else 'medium'}",
-                f"last_validated: {self.today}", f"review_by: {status['review_by']}",
-                f"quarantine_until: {status['quarantine_until']}", "embedded_in: []", "supersedes: []",
-            ),
-            f"# {title}", "", "## Contexte", str(a.get("contenu") or applies_when).strip(), "",
-            "## Règle", rule, "", "## Preuves", *[f"- [[{e}]]" for e in evidence], "",
-            "## Limites / contre-exemples", "(à compléter si un cas échappe)", "",
-        ])
-        return self._create(self.root / "lessons" / f"{self.unique(base)}.md", text, ops)
-
-    def _revive(self, path: Path, status: dict[str, str], evidence: list[str], ops: list) -> str:
-        """A retired or superseded lesson learned again goes back to quarantine with its new evidence."""
         text = read(path)
-        line = fact_line(self.day, "réactivée par le rêve", evidence)
-        new = append_under_section(text, ("## Preuves",), line)
-        for key, value in (("status", status["status"]), ("quarantine_until", status["quarantine_until"]),
-                           ("review_by", status["review_by"]), ("last_validated", self.today.isoformat()),
-                           ("updated", self.today.isoformat())):
-            new = set_field(new, key, value)
-        self._write(path, text, new, line, ops)
+        body = re.sub(r"\A#+ .*\n+", "", self.known_links(str(a.get("contenu") or "").strip())).strip()
+        old = cards.section_body(text, cards.SECTIONS[section])
+        if (not body or body == old or re.search(r"^#{1,2} ", body, re.M) or is_stable(text)
+                or len(body.split()) > cards.REWRITABLE[section] * 1.3):
+            return None
+        new = set_field(cards.replace_section(text, cards.SECTIONS[section], body), "updated", self.today.isoformat())
+        self._write(path, text, new, "", ops)
+        ops[-1].update(section=section, old=old, new=body)
         return rel(self.root, path)
 
     def _decision(self, a: dict, title: str, evidence: list[str], ops: list) -> str | None:
@@ -216,55 +260,58 @@ class Applier:
         if not content or not base:
             return None
         project = self.canon(str(a.get("projet") or ""))
-        status = self._quarantine()
+        until = quarantine.until(self.today, self.quarantine_days)
         text = "\n".join([
             *self._header(
-                "decision", title, f"status: {status['status']}", f"quarantine_until: {status['quarantine_until']}",
+                "decision", title, "status: proposed", f"quarantine_until: {until}",
                 f"project: {yq(f'[[{project}]]') if self.hub(project) else chr(34) * 2}",
                 f"evidence: {ylinks(evidence)}", "supersedes: []", 'superseded_by: ""', 'review_on: ""',
             ),
             f"# {title}", "", "## Contexte",
             f"Consignée par le rêve du {self.day} : proposée, acceptée sauf annulation après le "
-            f"{status['quarantine_until']}.", "",
+            f"{until}.", "",
             "## Décision", content, "", "## Preuves", *[f"- [[{e}]]" for e in evidence], "",
             "## Conséquences", "(à préciser si besoin)", "",
         ])
         return self._create(self.root / "decisions" / f"{self.unique(f'{self.day}-{base}')}.md", text, ops)
 
     def _fait(self, a: dict, title: str, evidence: list[str], ops: list) -> str | None:
-        fact = clean_fact(a.get("contenu") or "")
+        fact = clean_fact(self.known_links(str(a.get("contenu") or "")))
         if not fact:
             return None
-        profile = self.target(a.get("cible"), ("profile",), allow_missing=True)
-        if profile is not None:
-            return self._propose(rel(self.root, profile), fact, evidence, ops)
-        path = self.target(a.get("cible"), NOTE_DIRS, allow_missing=True)
-        if path is None:
-            return None
+        path = self.card(a.get("cible")) or self.target(a.get("cible"), NOTE_DIRS)
+        if path is None and a.get("nom"):  # the person already has a card under another file name
+            path = self.card(f"entities/{slugify(a['nom'])}.md")
+        if path is not None and path.stem == "preferences":
+            return self._propose(rel(self.root, path), fact, evidence, ops)
         line = fact_line(self.day, fact, evidence)
-        if path.is_file():
+        if path is not None:
             text = read(path)
             if is_stable(text) or _seen(fact, text):
                 return None
-            self._append(path, ("## Observations",), line, ops, text)
+            section = cards.section_for(text, str(a.get("section") or ""))
+            self._append(path, cards.SECTIONS[section], line, ops, text)
             return rel(self.root, path)
-        if path.parent.name != "entities" or path.stem in self.names:
-            return None
+        path = self.target(a.get("cible"), ("entities",), allow_missing=True)
         kind = str(a.get("kind") or "").lower()
-        text = "\n".join([
-            *self._header("entity", title, f"kind: {kind if kind in ENTITY_KINDS else 'service'}",
-                          "status: active", "aliases: []", 'url: ""'),
-            f"# {title}", "", "## En bref", fact, "", "## Relations", "", "## Observations", line, "",
-        ])
-        return self._create(path, text, ops)
+        if path is None or path.stem in self.names or kind not in cards.ENTITY_KINDS:
+            return None
+        aliases = [one_line(x) for x in as_list(a.get("aliases"))]
+        aliases = [x for x in aliases if slugify(x) not in self.aliases and slugify(x) not in self.names]
+        text = cards.render_new(one_line(a.get("nom")) or title, kind, one_line(a.get("description")) or title,
+                                aliases, self.day, self.today, auto=True)
+        section = cards.section_for(text, str(a.get("section") or ""))
+        target = self._create(path, append_under_section(text, cards.SECTIONS[section], line), ops)
+        self.aliases = alias_map(self.root, self.names)  # the next action may already name this person
+        return target
 
     def _propose(self, target: str, fact: str, evidence: list[str], ops: list) -> str | None:
-        """Facts about the owner never land in profile/ (loaded by every agent): they become a proposal."""
+        """A preference is an instruction every agent loads: it waits for the owner as a proposal."""
         path = self.root / "inbox" / "proposals" / f"{self.day}-reve.md"
         line = f"- [ ] {target} : {fact}{proof(evidence)}"
         if not path.is_file():
             return self._create(path, "\n".join([
-                "---", "type: proposal", f"description: {yq(f'Propositions du rêve du {self.day} sur le profil.')}",
+                "---", "type: proposal", f"description: {yq(f'Propositions du rêve du {self.day} sur les préférences.')}",
                 f"created: {self.day}", f"updated: {self.today}", "status: open", "auto_applied: true", "---",
                 f"# Propositions du rêve du {self.day}", "",
                 "Reporte dans la note visée ce que tu acceptes et coche la ligne ; "
@@ -341,7 +388,7 @@ class Applier:
 # ------------------------------------------------------------------- undo ---
 
 def undo(root: Path, manifest: dict, targets: list[str], dry: bool = False) -> tuple[list[int], list[str]]:
-    """Revert actions, newest first. `all` leaves the lesson review cycle alone (undo those by number).
+    """Revert actions, newest first.
     Returns the ids undone and the files kept because they changed since the dream."""
     bad = [t for t in targets if not t.isdigit() and t.lower() != "all"]
     if bad:
@@ -350,8 +397,7 @@ def undo(root: Path, manifest: dict, targets: list[str], dry: bool = False) -> t
     wanted = {int(t) for t in targets if t.isdigit()}
     done, kept = [], []
     for record in reversed(manifest.get("actions") or []):
-        chosen = record.get("id") in wanted or (every and record.get("source") != "cycle")
-        if record.get("undone") or not chosen:
+        if record.get("undone") or not (every or record.get("id") in wanted):
             continue
         if not dry:
             kept += [note for op in reversed(record.get("ops") or []) if (note := _revert(root, op))]
@@ -374,6 +420,8 @@ def _revert(root: Path, op: dict) -> str | None:
         lines = current.split("\n")
         if sha(current) == op["after_sha"]:
             path.write_text(op["before"], encoding="utf-8")
+        elif op.get("section") and cards.section_body(current, cards.SECTIONS[op["section"]]) == op["new"]:
+            path.write_text(cards.replace_section(current, cards.SECTIONS[op["section"]], op["old"]), encoding="utf-8")
         elif op.get("line") and op["line"] in lines:  # edited since: remove only our line
             del lines[len(lines) - 1 - lines[::-1].index(op["line"])]
             path.write_text("\n".join(lines), encoding="utf-8")

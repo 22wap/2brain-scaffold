@@ -42,9 +42,6 @@ def act(action_type: str, title: str, **fields) -> dict:
 
 
 ACTIONS = [
-    act("lecon", "Relire le diff", applies_when="avant de livrer", rule="Relire le diff complet avant de livrer"),
-    act("leçon", "Migrations sur copie", applies_when="avant une migration",
-        rule="Tester la migration sur une copie de la base", projet="exemple"),
     act("décision", "Passer à Postgres 18", cible="decisions/2026-03-04-postgres-18.md", projet="exemple",
         contenu="On migre vers Postgres 18."),
     act("fait", "Port", cible="entities/serveur.md", contenu="- 2026-03-04 — Le port SSH est 2222."),
@@ -68,6 +65,7 @@ ACTIONS = [
     act("fait", "Sans preuve", cible="entities/serveur.md", contenu="y", preuves=["inventee"]),
     act("note", "Écrase", cible="notes/relue.md", contenu="remplacement"),
     act("inconnu", "Type inconnu"),
+    act("leçon", "Slop", rule="Relire le diff", applies_when="toujours", cible="lessons/x.md"),
 ]
 
 
@@ -92,15 +90,15 @@ class ApplyUndoTest(unittest.TestCase):
     def test_apply_then_undo_all_restores_every_file(self):
         before = support.snapshot(self.root)
         applied = self.applier().apply(ACTIONS, limit=50)
-        self.assertEqual([a["id"] for a in applied], list(range(1, 11)))
-        self.assertEqual(applied[4]["cible"], "entities/serveur.md")  # alias resolved to the canonical note
+        self.assertEqual([a["id"] for a in applied], list(range(1, 9)))
+        self.assertEqual(applied[2]["cible"], "entities/serveur.md")  # alias resolved to the canonical note
         decision = parse_frontmatter(self.read("decisions/2026-03-04-postgres-18.md"))
         self.assertEqual((decision["status"], decision["quarantine_until"]), ("proposed", "2026-03-11"))
         self.assertNotIn("postgres-18", self.read("projects/exemple.md"))  # quarantined: not in force yet
         self.assertIn("- [[serveur]] — héberge le projet", self.read("projects/exemple.md"))
         self.assertIn("- 2026-03-04 — Le port SSH est 2222. (preuves : [[2026-03-04-0930-machine-claude]])",
                       self.read("entities/serveur.md"))
-        self.assertEqual(applied[6]["cible"], "inbox/proposals/2026-03-04-reve.md")
+        self.assertEqual(applied[4]["cible"], "inbox/proposals/2026-03-04-reve.md")
         self.assertIn("- [ ] profile/preferences.md : Les agents peuvent pousser sur main.",
                       self.read("inbox/proposals/2026-03-04-reve.md"))
         self.assertEqual(self.read("profile/preferences.md"), before["profile/preferences.md"])
@@ -109,12 +107,12 @@ class ApplyUndoTest(unittest.TestCase):
         self.assertEqual(self.read("notes/relue.md"), STABLE)
 
         manifest = {"actions": applied}
-        self.assertEqual(apply.undo(self.root, manifest, ["all"]), (list(range(1, 11)), []))
+        self.assertEqual(apply.undo(self.root, manifest, ["all"]), (list(range(1, 9)), []))
         self.assertEqual(support.snapshot(self.root), before)
         self.assertTrue(all(a["undone"] for a in manifest["actions"]))
 
     def test_undo_one_action_keeps_later_edits(self):
-        applied = self.applier().apply(ACTIONS[3:4], limit=5)
+        applied = self.applier().apply(ACTIONS[1:2], limit=5)
         path = self.root / "entities/serveur.md"
         path.write_text(path.read_text(encoding="utf-8") + "- 2026-03-05 — Ajout manuel.\n", encoding="utf-8")
         apply.undo(self.root, {"actions": applied}, ["1"])
@@ -123,7 +121,7 @@ class ApplyUndoTest(unittest.TestCase):
         self.assertIn("- 2026-03-05 — Ajout manuel.", text)
 
     def test_undo_keeps_a_created_note_edited_since(self):
-        applied = self.applier().apply(ACTIONS[5:6], limit=5)
+        applied = self.applier().apply(ACTIONS[3:4], limit=5)
         path = self.root / "entities/base-de-donnees.md"
         path.write_text(path.read_text(encoding="utf-8") + "- 2026-03-05 — Ajout d'un agent.\n", encoding="utf-8")
         ids, kept = apply.undo(self.root, {"actions": applied}, ["1"])
@@ -135,7 +133,7 @@ class ApplyUndoTest(unittest.TestCase):
         before = support.snapshot(self.root)
         records = []
         with mock.patch.object(Path, "rename", side_effect=OSError("disque plein")):
-            applied = self.applier().apply([ACTIONS[9], ACTIONS[3]], limit=5, on_record=records.append)
+            applied = self.applier().apply([ACTIONS[7], ACTIONS[1]], limit=5, on_record=records.append)
         self.assertEqual([a["cible"] for a in applied], ["entities/serveur.md"])
         self.assertEqual(records, applied)
         after = support.snapshot(self.root)

@@ -11,8 +11,8 @@ from notes import as_list, parse_frontmatter, render, repair_duplicate_keys, slu
 
 CURATED_DIRS = ("projects", "entities", "notes", "maps")
 ALIAS_DIRS = (*CURATED_DIRS, "profile")
-# merge=union folders (.gitattributes) plus the notes whose status the dream rewrites.
-REPAIR_DIRS = (*CURATED_DIRS, "profile", "lessons", "decisions")
+# merge=union folders (.gitattributes) plus the decisions, whose status the dream rewrites.
+REPAIR_DIRS = (*CURATED_DIRS, "profile", "decisions")
 
 
 def walk(root: Path, suffix: str = "") -> Iterator[Path]:

@@ -14,6 +14,9 @@ remote: []
 ## En bref
 La mémoire persistante partagée par les agents : [[START]] (le contrat), `index.md` (la carte générée), la commande `brain`. Les sessions de maintenance du cerveau se rattachent ici.
 
+## Où on en est
+Installé le {{date}}. À faire : remplir `profile/`, créer la fiche des proches (`brain new`) et des projets.
+
 ## Décisions en vigueur
 - (choix d'organisation, de synchro, de LLM pour le rêve…)
 

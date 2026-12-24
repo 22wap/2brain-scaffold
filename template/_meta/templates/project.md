@@ -13,13 +13,19 @@ remote: []                # origin git, sous-chaîne : ["github.com/moi/app"]
 # {{title}}
 
 ## En bref
-(quoi, pour qui, stack, état : 5 à 10 lignes)
+(quoi, pour qui, avec qui, pourquoi ça compte)
+
+## Où on en est
+(ce qui marche, qui fait quoi, ce qui bloque, la prochaine étape : 10 lignes au plus, réécrites et non empilées)
 
 ## Décisions en vigueur
 - (une ligne par décision, avec son lien)
 
 ## Entités
 - (avec leur rôle dans le projet)
+
+## Repères
+(accès et pièges que ni le code ni l'AGENTS.md ne disent)
 
 ## Livrables
 - (rapports rangés dans projects/<slug>/reports/)

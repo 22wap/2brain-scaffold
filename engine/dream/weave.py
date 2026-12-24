@@ -1,4 +1,4 @@
-"""Deterministic graph weaving: alias links → canonical slugs, `<!-- auto:links -->` blocks, health."""
+"""Deterministic graph weaving: alias links → canonical slugs, `<!-- auto:links -->` blocks."""
 from __future__ import annotations
 
 import math
@@ -6,8 +6,8 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from dream.lessons import all_lessons
-from notes import (AUTO_END, AUTO_HEADING, AUTO_START, extract_links, link_slug, link_target,
+import cards
+from notes import (AUTO_END, AUTO_HEADING, AUTO_START, extract_links, link_target,
                    parse_frontmatter, rewrite_links, slugify, strip_auto_block)
 from vault import alias_map, all_names, curated, read, rel, top_notes, walk_md
 
@@ -53,7 +53,7 @@ def fix_alias_links(root: Path, amap: dict[str, str], names: set[str], dry: bool
 
 def _indexes(root: Path, cur: dict[str, Path]) -> dict:
     stems = set(cur)
-    idx = {k: defaultdict(list) for k in ("dailies", "sessions", "decisions", "lessons", "hub_lessons", "inbound")}
+    idx = {k: defaultdict(list) for k in ("dailies", "sessions", "decisions", "mentions", "inbound")}
     doc_freq: Counter = Counter()
     pair_freq: Counter = Counter()
 
@@ -73,19 +73,22 @@ def _indexes(root: Path, cur: dict[str, Path]) -> dict:
     for p in newest(top_notes(root, "decisions")):
         text = read(p)
         status = parse_frontmatter(text).get("status")
-        if status != "superseded":
+        if status in ("accepted", "proposed"):
             for h in extract_links(text) & stems:
                 idx["decisions"][h].append(p.stem)
         if status == "proposed":
             idx["proposed"].add(p.stem)
-    for p, fm in all_lessons(root):
-        if fm.get("status") not in ("active", "proposed"):
-            continue
-        scope = link_slug(fm.get("scope"))
-        if scope in stems and cur[scope].parent.name == "projects":
-            idx["hub_lessons"][scope].append((p.stem, fm))
-        for h in extract_links(read(p)) & stems - {scope}:
-            idx["lessons"][h].append(p.stem)
+    # People are named far more often than linked.
+    people = {stem: cards.name_regex(cards.names(p, text)) for stem, p in cur.items()
+              if cards.is_person(text := read(p))}
+    if people:
+        spoken = [p for p in walk_md(root) if (path := rel(root, p)).startswith(("raw/sessions/", "journal/"))
+                  or cards.is_meeting(path)]
+        for p in newest(spoken):
+            folded = cards.fold(read(p))
+            for stem, rx in people.items():
+                if rx.search(folded):
+                    idx["mentions"][stem].append(p.stem)
     idx["manual"] = {}
     for stem, p in cur.items():
         links = extract_links(read(p), strip_auto=True)
@@ -102,7 +105,7 @@ def _indexes(root: Path, cur: dict[str, Path]) -> dict:
     return idx
 
 
-def render_block(stem: str, is_hub: bool, idx: dict) -> str:
+def render_block(stem: str, idx: dict) -> str:
     manual = idx["manual"][stem]
     lines: list[str] = []
 
@@ -112,15 +115,8 @@ def render_block(stem: str, is_hub: bool, idx: dict) -> str:
             lines.append(f"- **{label}** : " + " · ".join(
                 f"[[{x}]]" + (" *(proposée)*" if x in idx["proposed"] else "") for x in picked))
 
-    if is_hub and idx["hub_lessons"][stem]:
-        lines.append("- **Leçons du projet** :")
-        for slug, fm in idx["hub_lessons"][stem][:40]:
-            until = fm.get("quarantine_until")
-            flag = "" if fm.get("status") == "active" else (
-                f" *(en quarantaine jusqu'au {until})*" if until else " *(proposée)*")
-            lines.append(f"  - [[{slug}]] : {fm.get('rule') or fm.get('description') or ''}{flag}")
     group("Décisions", idx["decisions"][stem], 8)
-    group("Leçons liées", idx["lessons"][stem], 6)
+    group("Mentions", idx["mentions"][stem], 12)
     group("Sessions récentes", idx["sessions"][stem], 5)
     group("Dailies récentes", idx["dailies"][stem], 5)
     group("Liens entrants", idx["inbound"][stem], 10)
@@ -137,7 +133,7 @@ def refresh_blocks(root: Path, dry: bool = False) -> int:
         if is_stable(text):
             continue
         base = strip_auto_block(text)
-        block = render_block(stem, p.parent.name == "projects", idx)
+        block = render_block(stem, idx)
         new = f"{base}\n{block}" if block else base
         if new != text:
             updated += 1
@@ -150,43 +146,3 @@ def rewire(root: Path, dry: bool = False) -> dict:
     names = all_names(root)
     fixed = fix_alias_links(root, alias_map(root, names), names, dry)
     return {"alias_fixed": fixed, "blocks_updated": refresh_blocks(root, dry), "curated": len(curated(root))}
-
-
-def graph_health(root: Path) -> dict:
-    cur, names = curated(root), all_names(root)
-    in_degree: Counter = Counter()
-    broken: Counter = Counter()
-    for p in walk_md(root):
-        path = rel(root, p)
-        if path.startswith("_meta/") or path == "index.md":
-            continue
-        for t in extract_links(read(p)):
-            if t in names:
-                in_degree[t] += 1
-            elif not path.startswith("raw/"):
-                broken[t] += 1
-    hub_links: set[str] = set()
-    for p in top_notes(root, "projects"):
-        hub_links |= extract_links(read(p))
-    map_links = set(hub_links)
-    for p in top_notes(root, "maps"):
-        map_links |= extract_links(read(p))
-    return {
-        "curated": len(cur),
-        "orphans": [rel(root, p) for stem, p in sorted(cur.items()) if in_degree[stem] == 0][:25],
-        "unlinked_entities": [p.stem for p in top_notes(root, "entities") if p.stem not in hub_links][:25],
-        "unlinked_notes": [p.stem for p in top_notes(root, "notes") if p.stem not in map_links][:25],
-        "broken": broken.most_common(20),
-    }
-
-
-def format_health(h: dict) -> str:
-    none = "(aucune)"
-    return "\n".join([
-        f"- Fiches tissées : {h['curated']}",
-        f"- Orphelines (0 lien entrant) : {', '.join(h['orphans']) or none}",
-        f"- Entités absentes des hubs projet : {', '.join(h['unlinked_entities']) or none}",
-        f"- Notes absentes des hubs et cartes : {', '.join(h['unlinked_notes']) or none}",
-        "- Liens vers des notes absentes (hors raw/) : "
-        + (", ".join(f"[[{k}]] ({v}×)" for k, v in h["broken"]) or "(aucun)"),
-    ])

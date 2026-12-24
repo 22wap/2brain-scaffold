@@ -1,15 +1,16 @@
-"""`brain check`: frontmatter, naming, duplicate keys and slugs, links."""
+"""`brain check`: frontmatter, naming, duplicate keys and slugs, links, cards without a summary."""
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cards
 from notes import DATE_RE, duplicate_keys, is_slug, link_target, parse_frontmatter, raw_links, slugify
 from session import valid_path
 from vault import REPAIR_DIRS, all_names, alias_map, read, read_head, rel, top_notes, walk_md
 
-SLUG_DIRS = {"decisions", "lessons", "projects", "entities", "notes", "sources", "maps"}
+SLUG_DIRS = {"decisions", "projects", "entities", "notes", "sources", "maps"}
 REQUIRED = ("type", "description", "created")
 
 
@@ -56,6 +57,8 @@ def run(root: Path) -> Report:
             _check_note(report, path, parts, text, placeholders)
         if parts[0] != "raw":
             _check_links(report, path, text, names, aliases)
+    for path, message in cards.problems(root):
+        report.add(path, message)
     for stem, paths in sorted(stems.items()):
         if len(paths) > 1:
             report.add(", ".join(paths), f"slug en double « {stem} » (un nom de fichier doit être unique)")

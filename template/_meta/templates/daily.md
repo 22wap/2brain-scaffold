@@ -8,10 +8,13 @@ actions_applied: 0
 ---
 # {{date}}
 
-Écrite par le rêve nocturne depuis raw/sessions/, inbox/ et le diff git. Ne pas l'éditer : `brain dream undo` annule une action.
+Écrite par le rêve nocturne depuis les conversations, les réunions, les sessions et inbox/. Ne pas l'éditer : `brain dream undo` annule une action.
 
-## La journée
-(5 à 10 lignes : ce qui a avancé, par projet)
+## La vie et les gens
+(qui, quoi, ce qui a été dit ou promis)
+
+## Projets
+(4 à 8 lignes : ce qui a avancé)
 
 ## Sessions
 - (une session par ligne)

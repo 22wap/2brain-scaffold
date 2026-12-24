@@ -17,11 +17,11 @@ cwd: ""
 ## Décidé
 - (lien vers decisions/… si une décision a été écrite)
 
-## Appris / pièges
-- (une ligne par piège ou règle apprise : le rêve en fait une leçon)
+## La vie et les gens
+- (ce que le propriétaire a dit de lui ou de quelqu'un, avec ses mots : anecdote, envie, préférence, engagement ; « rien » sinon)
 
-## Leçons appliquées
-- (une ligne par leçon suivie, sous la forme `[[slug-de-la-lecon]]` : c'est ce qui la garde active)
+## Appris / pièges
+- (seulement ce qui est propre à son installation et impossible à deviner)
 
 ## Reste à faire
 - 

@@ -1,6 +1,6 @@
 ---
 type: entity
-kind: service             # person | company | service | tool | machine | agent | place
+kind: service             # company | service | tool | machine | agent | place (personne : gabarit person)
 description: "Ce qu'est la chose, en une phrase."
 created: {{date}}
 updated: {{date}}
@@ -14,8 +14,8 @@ url: ""
 ## En bref
 (rôle, où, comment y accéder ; un secret = l'endroit où il est rangé, jamais sa valeur)
 
-## Comment s'en servir
-(procédure courte pour un agent ; le détail va dans une note how-to)
+## Repères
+(procédure courte, pièges impossibles à deviner)
 
 ## Relations
 - (used_by, runs_on… : un lien par ligne)

@@ -12,6 +12,7 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cards  # noqa: E402
 import check  # noqa: E402
 import config  # noqa: E402
 import index  # noqa: E402
@@ -106,6 +107,30 @@ def cmd_project(args) -> int:
     return 0
 
 
+def cmd_show(args) -> int:
+    print(cards.show(brain_root(config.load()), args.name, args.words))
+    return 0
+
+
+def cmd_add(args) -> int:
+    print(cards.add(brain_root(config.load()), args.name, args.section, args.text, args.source, args.date))
+    return 0
+
+
+def cmd_new(args) -> int:
+    print(cards.new(brain_root(config.load()), args.name, args.description, args.alias, args.kind))
+    return 0
+
+
+def cmd_people(args) -> int:
+    root = brain_root(config.load())
+    for p in vault.top_notes(root, "entities"):
+        text = vault.read_head(p)
+        if cards.is_person(text):
+            print(f"- {p.stem} : {parse_frontmatter(text).get('description') or ''}")
+    return 0
+
+
 def cmd_session_new(args) -> int:
     root = brain_root(config.load())
     path = session.new_session(root, args.agent, args.project, args.title)
@@ -174,6 +199,24 @@ def build_parser() -> argparse.ArgumentParser:
     cs = c.add_subparsers(dest="action", metavar="action")
     cs.add_parser("get", help="affiche une valeur (ex. sync.mode)").add_argument("key")
     cs.add_parser("set", help="modifie des valeurs : clé=valeur …").add_argument("pairs", nargs="+")
+    sh = sub.add_parser("show", help="fiche d'une personne, d'un projet ou d'une chose, et où on en parle")
+    sh.add_argument("name", help="slug, alias, prénom, même mal orthographié")
+    sh.add_argument("words", nargs="*", help="ne garder que les passages qui contiennent ces mots")
+    sh.set_defaults(func=cmd_show)
+    ad = sub.add_parser("add", help="ajoute une ligne datée à une fiche")
+    ad.add_argument("name")
+    ad.add_argument("section", choices=list(cards.WORDS))
+    ad.add_argument("text")
+    ad.add_argument("--source", default="", help="slug de la preuve (session, réunion…)")
+    ad.add_argument("--date", type=day_arg, help="AAAA-MM-JJ (défaut : aujourd'hui)")
+    ad.set_defaults(func=cmd_add)
+    ne = sub.add_parser("new", help="crée la fiche d'une personne (ou d'une chose avec --kind)")
+    ne.add_argument("name")
+    ne.add_argument("description", help="qui c'est et son lien avec toi, en une phrase")
+    ne.add_argument("--alias", action="append", default=[], help="autre nom, pseudo (répétable)")
+    ne.add_argument("--kind", default="person", choices=cards.ENTITY_KINDS)
+    ne.set_defaults(func=cmd_new)
+    sub.add_parser("people", help="les gens, une ligne chacun").set_defaults(func=cmd_people)
     sub.add_parser("index", help="régénère index.md").set_defaults(func=cmd_index)
     sub.add_parser("check", help="vérifie frontmatter, nommage, doublons et liens").set_defaults(func=cmd_check)
     pr = sub.add_parser("project", help="affiche le slug du projet d'un dossier (défaut : dossier courant)")
@@ -193,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("dream", help="rêve nocturne : run, send, undo, rewire")
     ds = d.add_subparsers(dest="action", required=True, metavar="action")
-    r = ds.add_parser("run", help="consolide la journée (daily, actions, tissage, leçons)")
+    r = ds.add_parser("run", help="consolide la journée (daily, fiches, tissage)")
     r.add_argument("--day", type=day_arg, help="journée AAAA-MM-JJ (défaut : la dernière journée complète)")
     r.add_argument("--force", action="store_true", help="refait la daily si elle existe")
     r.add_argument("--dry-run", action="store_true", help="n'écrit rien ; affiche le prompt s'il y a un LLM")
@@ -204,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     se.add_argument("--dry-run", action="store_true", help="affiche le digest sans l'envoyer")
     se.add_argument("--no-wait", action="store_true", help="n'attend pas la fin du rêve de cette journée")
     se.set_defaults(func=cmd_dream_send)
-    u = ds.add_parser("undo", help="annule des actions du rêve : undo AAAA-MM-JJ 2 5 | all (all garde la relecture)")
+    u = ds.add_parser("undo", help="annule des actions du rêve : undo AAAA-MM-JJ 2 5 | all")
     u.add_argument("day", type=day_arg)
     u.add_argument("targets", nargs="+", help="numéros d'action ou all")
     u.add_argument("--dry-run", action="store_true")

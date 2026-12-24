@@ -24,11 +24,13 @@ telegram_token_env = "BRAIN_TELEGRAM_TOKEN"   # telegram : variable qui contient
 telegram_chat_id = ""       # telegram : identifiant de la conversation
 command = ""                # command : reçoit le message sur stdin et le titre dans $BRAIN_NOTIFY_TITLE
 
+[sources]
+chat_command = ""           # affiche tes conversations avec ton assistant entre $BRAIN_SINCE et $BRAIN_UNTIL ; vide = aucune
+
 [dream]
 hour = 4                    # heure du rêve (minuterie installée par install.sh)
 day_start = "04:00"         # une journée va de day_start à day_start le lendemain
-max_actions = 15            # actions appliquées au plus par nuit
+max_actions = 25            # actions appliquées au plus par nuit
 quiet_minutes = 10          # attendre ce calme (aucune écriture) avant d'appliquer
 quiet_cap_minutes = 60      # mais jamais plus longtemps que ça
-quarantine_days = 7         # leçon globale du rêve : active après ce délai, sauf annulation
-review_days = 60            # leçon du rêve : date de relecture (review_by)
+quarantine_days = 7         # décision écrite par le rêve : acceptée après ce délai, sauf annulation

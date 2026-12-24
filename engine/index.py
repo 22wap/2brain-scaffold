@@ -1,13 +1,12 @@
-"""Generate index.md: the small boot map (projects, cwd table, entities, knowledge, decisions)."""
+"""Generate index.md: the small boot map (people, projects, cwd table, entities, knowledge, decisions)."""
 from __future__ import annotations
 
 import datetime as dt
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
-from dream.lessons import state as lesson_state
-from notes import as_list, parse_frontmatter
+from notes import as_list, parse_frontmatter, slugify
 from project import load_rules
 from vault import read_head, rel, walk_md
 
@@ -60,13 +59,21 @@ def render(root: Path, today: dt.date, created: str) -> str:
 
     out = [
         "---", "type: map",
-        'description: "Carte générée du cerveau : projets, dossiers → projet, entités, savoir, décisions en vigueur."',
+        'description: "Carte générée du cerveau : les gens, projets, dossiers → projet, entités, savoir, décisions en vigueur."',
         f"created: {created}", f"updated: {today.isoformat()}", "status: active", "---",
         "# Index du cerveau", "",
         "> Généré par `brain index` : **ne pas éditer**. Contrat : [[START]]. "
         "Profil toujours chargé : [[owner]], [[preferences]].", "",
-        "## Projets et domaines",
     ]
+    entities = [x for x in get("entity") if x[0].parent.name == "entities"]
+    people = [x for x in entities if x[1].get("kind") == "person" and x[1].get("status") != "archived"]
+    out += ["## Les gens", "> Un nom dans la conversation = ouvrir sa fiche : `brain show <nom> [mots]`."]
+    for p, fm in people:
+        aliases = [a for a in as_list(fm.get("aliases")) if slugify(a) not in p.stem]
+        out.append(_line(p, fm, f" · alias : {', '.join(aliases)}" if aliases else ""))
+    if not people:
+        out.append("- (personne encore : `brain new \"Prénom Nom\" \"qui c'est\"`)")
+    out += ["", "## Projets et domaines"]
     for p, fm in get("project", "area"):
         if p.parent.name != "projects":
             continue
@@ -78,9 +85,9 @@ def render(root: Path, today: dt.date, created: str) -> str:
     out += ["", "## Dossier → projet", *_cwd_table(root), "",
             "> `brain project [chemin]` applique cette table : glob le plus précis, sinon remote git."]
 
-    entities = [x for x in get("entity") if x[0].parent.name == "entities"]
-    if entities:
-        out += ["", "## Entités (ouvrir la note pour le détail)", *_grouped(entities, "autre")]
+    others = [x for x in entities if x[1].get("kind") != "person"]
+    if others:
+        out += ["", "## Autres entités (ouvrir la fiche pour le détail)", *_grouped(others, "autre")]
     maps = [x for x in get("map") if x[0].parent.name == "maps"]
     if maps:
         out += ["", "## Cartes", *[_line(p, fm) for p, fm in maps]]
@@ -101,14 +108,6 @@ def render(root: Path, today: dt.date, created: str) -> str:
         out += ["", "## Décisions proposées (à valider, ou en quarantaine si écrites par le rêve)",
                 " · ".join(f"[[{p.stem}]]" for p in proposed)]
 
-    today_states = Counter(lesson_state(fm, today) for _, fm in by_type.get("lesson", []))
-    out += [
-        "", "## Leçons",
-        f"- {today_states['active'] + today_states['review']} actives (dont {today_states['review']} à revoir), "
-        f"{today_states['quarantine']} en quarantaine, {today_states['proposed']} proposées. "
-        "Elles ne sont pas listées ici : celles d'un projet sont dans le bloc « Réseau (auto) » de son hub.",
-        "- Chercher avant une action risquée : `rg -il '<mot>' lessons/`, puis ne garder que `status: active`.",
-    ]
     proposals = [x for x in get("proposal") if x[1].get("status") == "open"]
     if proposals:
         out += ["", "## Propositions ouvertes (inbox)", *[_line(p, fm) for p, fm in proposals]]

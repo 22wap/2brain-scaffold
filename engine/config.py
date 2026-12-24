@@ -52,14 +52,19 @@ class Notify:
 class Dream:
     hour: int = 4
     day_start: str = "04:00"
-    max_actions: int = 15
+    max_actions: int = 25
     quiet_minutes: int = 10
     quiet_cap_minutes: int = 60
     quarantine_days: int = 7
-    review_days: int = 60
 
 
-SECTIONS = {"sync": Sync, "llm": Llm, "notify": Notify, "dream": Dream}
+@dataclass
+class Sources:
+    chat_command: str = ""
+
+
+SECTIONS = {"sync": Sync, "llm": Llm, "notify": Notify, "sources": Sources, "dream": Dream}
+OBSOLETE = {"dream.review_days"}  # still in the config files of older installs: ignored
 CHOICES = {"sync.mode": ("git", "external"), "notify.kind": ("none", "ntfy", "telegram", "command")}
 
 
@@ -71,6 +76,7 @@ class Config:
     sync: Sync = field(default_factory=Sync)
     llm: Llm = field(default_factory=Llm)
     notify: Notify = field(default_factory=Notify)
+    sources: Sources = field(default_factory=Sources)
     dream: Dream = field(default_factory=Dream)
 
     @property
@@ -141,6 +147,8 @@ def from_dict(data: dict) -> Config:
             if not isinstance(value, dict):
                 raise BrainError(f"[{key}] doit être une table TOML")
             for sub, sub_value in value.items():
+                if f"{key}.{sub}" in OBSOLETE:
+                    continue
                 _assign(getattr(cfg, key), f"{key}.{sub}", sub_value)
         else:
             _assign(cfg, key, value)
@@ -172,7 +180,7 @@ def validate(cfg: Config) -> None:
         raise BrainError(f"dream.day_start = {cfg.dream.day_start!r} : format HH:MM attendu") from e
     if not 0 <= cfg.dream.hour <= 23:
         raise BrainError("dream.hour doit être entre 0 et 23")
-    for name in ("max_actions", "quiet_minutes", "quiet_cap_minutes", "quarantine_days", "review_days"):
+    for name in ("max_actions", "quiet_minutes", "quiet_cap_minutes", "quarantine_days"):
         if getattr(cfg.dream, name) < 0:
             raise BrainError(f"dream.{name} doit être positif")
 
